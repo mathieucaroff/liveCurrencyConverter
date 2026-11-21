@@ -8,8 +8,12 @@ export default defineConfig({
   vite: () => ({
     plugins: [tailwindcss()],
   }),
-  manifest: {
-    name: 'Live Currency Auto Converter - USD / EUR / AUD / JPY / CNY / etc',
+  manifest: ({ browser }) => ({
+    // Firefox (AMO) caps the name at 45 characters
+    name:
+      browser === 'firefox'
+        ? 'Live Currency Converter - USD/EUR/AUD/JPY/etc'
+        : 'Live Currency Auto Converter - USD / EUR / AUD / JPY / CNY / etc',
     short_name: 'LCC',
     description: 'Convert prices live in sites you visit',
     version: packageInfo.version,
@@ -28,9 +32,13 @@ export default defineConfig({
     browser_specific_settings: {
       gecko: {
         id: 'live-currency-converter@oxie.cc',
+        strict_min_version: '102.0',
         // Firefox's built-in data consent: the extension collects nothing
         data_collection_permissions: { required: ['none'] },
       },
+      gecko_android: {
+        strict_min_version: '113.0',
+      },
     },
-  },
+  }),
 })
