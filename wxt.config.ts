@@ -9,7 +9,7 @@ export default defineConfig({
     plugins: [tailwindcss()],
   }),
   manifest: {
-    name: 'Live Currency Converter',
+    name: 'Live Currency Auto Converter - USD / EUR / AUD / JPY / CNY / etc',
     short_name: 'LCC',
     description: 'Convert prices live in sites you visit',
     version: packageInfo.version,
