@@ -16,6 +16,10 @@ Afterwards, open the popup or the options page:
   all 166 currencies supported by exchangerate-api.com are listed, roughly
   sorted by the wealth of their users, with your home currency moved to the
   top. Prices in your home currency are detected but not converted.
+- **Websites**: convert on all sites except a list (the default), or only on a
+  list of sites. The popup offers quick buttons for the current site, from its
+  domain (`amazon.co.uk`) to its full hostname (`shop.amazon.co.uk`). A listed
+  site also covers its subdomains. Each mode keeps its own list.
 
 Each currency is detected by its ISO code (`JPY`), its symbols (`¥`, `円`) and
 its names (`yen`). Some symbols and names are shared, like `$`, `£`, `kr` or

@@ -2,6 +2,12 @@ import browser from 'webextension-polyfill'
 import { z } from 'zod'
 
 import { CURRENCIES_BY_WEALTH, isKnownCurrency } from './currencies'
+import { normalizeSite } from './sites'
+
+const siteListSchema = z
+  .array(z.string())
+  .catch(() => [])
+  .default(() => [])
 
 const settingsSchema = z.object({
   enabled: z.boolean().catch(true).default(true),
@@ -17,6 +23,18 @@ const settingsSchema = z.object({
     .array(z.string())
     .catch(() => [...CURRENCIES_BY_WEALTH])
     .default(() => [...CURRENCIES_BY_WEALTH]),
+  /**
+   * "blocklist": convert on every site except `blockedSites`.
+   * "allowlist": convert only on `allowedSites`.
+   * Both lists are kept, so switching mode loses nothing. An entry covers its
+   * subdomains too.
+   */
+  siteMode: z
+    .enum(['blocklist', 'allowlist'])
+    .catch('blocklist')
+    .default('blocklist'),
+  blockedSites: siteListSchema,
+  allowedSites: siteListSchema,
 })
 
 export type Settings = z.infer<typeof settingsSchema>
@@ -28,7 +46,16 @@ function normalizeSettings(input: unknown): Settings {
   settings.sourceCurrencies = [...new Set(settings.sourceCurrencies)].filter(
     isKnownCurrency,
   )
+  settings.blockedSites = normalizeSiteList(settings.blockedSites)
+  settings.allowedSites = normalizeSiteList(settings.allowedSites)
   return settings
+}
+
+function normalizeSiteList(sites: string[]): string[] {
+  const normalized = sites
+    .map(normalizeSite)
+    .filter((site): site is string => site !== null)
+  return [...new Set(normalized)].sort()
 }
 
 const DEFAULT_SETTINGS = normalizeSettings({})

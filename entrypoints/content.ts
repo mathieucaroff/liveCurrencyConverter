@@ -6,6 +6,7 @@ import {
 } from '~/lib/pageConverter'
 import { getRates } from '~/lib/rates'
 import { getSettings, onSettingsChanged, type Settings } from '~/lib/settings'
+import { isConvertingOn } from '~/lib/sites'
 
 const RESCAN_DELAY_MS = 200
 
@@ -20,6 +21,7 @@ async function configure(settings: Settings) {
   if (
     !settings.onboarded ||
     !settings.enabled ||
+    !isConvertingOn(location.hostname, settings) ||
     settings.sourceCurrencies.length === 0
   ) {
     return

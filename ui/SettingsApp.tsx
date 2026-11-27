@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import browser from 'webextension-polyfill'
 
 import {
   DEFAULT_SETTINGS,
@@ -8,8 +9,10 @@ import {
   updateSettings,
 } from '~/lib/settings'
 import { reloadPage } from '~/lib/reloadPage'
+import { isConvertingOn, normalizeSite } from '~/lib/sites'
 import { HomeCurrencySelect } from '~/ui/HomeCurrencySelect'
 import { OnboardingDone, OnboardingPanel } from '~/ui/Onboarding'
+import { SiteList } from '~/ui/SiteList'
 import { SourceCurrencyList } from '~/ui/SourceCurrencyList'
 
 type SettingsAppProps = {
@@ -120,18 +123,33 @@ export function SettingsApp({ mode }: SettingsAppProps) {
   const [sourcesChanged, setSourcesChanged] = useState(false)
   /** The `enabled` value pages were last loaded with, as far as we know. */
   const [pageEnabled, setPageEnabled] = useState<boolean | null>(null)
+  /** Hostname of the active tab (popup only), when it's a web page. */
+  const [currentHost, setCurrentHost] = useState<string | null>(null)
+  /** Whether the site list let the page convert when it was last loaded. */
+  const [pageSiteConverting, setPageSiteConverting] = useState<boolean | null>(
+    null,
+  )
   const sourceCount = settings.sourceCurrencies.length
+  const siteConverting =
+    currentHost === null ? null : isConvertingOn(currentHost, settings)
 
   useEffect(() => {
     let isMounted = true
 
-    void getSettings().then((nextSettings) => {
+    void Promise.all([
+      getSettings(),
+      mode === 'popup' ? getActiveTabHost() : null,
+    ]).then(([nextSettings, host]) => {
       if (!isMounted) {
         return
       }
 
       setSettings(nextSettings)
       setPageEnabled(nextSettings.enabled)
+      setCurrentHost(host)
+      setPageSiteConverting(
+        host === null ? null : isConvertingOn(host, nextSettings),
+      )
       setIsLoading(false)
     })
 
@@ -149,6 +167,7 @@ export function SettingsApp({ mode }: SettingsAppProps) {
     await reloadPage()
     setSourcesChanged(false)
     setPageEnabled(settings.enabled)
+    setPageSiteConverting(siteConverting)
   }
 
   return (
@@ -221,6 +240,30 @@ export function SettingsApp({ mode }: SettingsAppProps) {
           }`}
         >
           <Card
+            title="Websites"
+            description="Choose where prices are converted. A site also covers its subdomains."
+          >
+            <SiteList
+              settings={settings}
+              currentHost={currentHost}
+              onChange={(patch) => void save(patch)}
+              listClassName={mode === 'popup' ? 'max-h-40' : 'max-h-80'}
+              reloadButton={
+                siteConverting !== pageSiteConverting && (
+                  <ReloadButton
+                    title={
+                      siteConverting
+                        ? 'Reload the page to convert its prices'
+                        : 'Reload the page to remove its conversions'
+                    }
+                    onClick={() => void reload()}
+                  />
+                )
+              }
+            />
+          </Card>
+
+          <Card
             title="Home currency"
             description="Detected prices are converted into this currency."
           >
@@ -260,4 +303,12 @@ export function SettingsApp({ mode }: SettingsAppProps) {
       </>
     )
   }
+}
+
+/** Hostname of the active tab, or null when it isn't a web page. */
+async function getActiveTabHost(): Promise<string | null> {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+  const url = tab?.url ?? ''
+  if (!/^https?:/.test(url)) return null
+  return normalizeSite(url)
 }

@@ -18,6 +18,7 @@
   "dependencies": {
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
+    "tldts": "^7.6.1",
     "webextension-polyfill": "^0.12.0",
     "zod": "^4.6.7"
   },
