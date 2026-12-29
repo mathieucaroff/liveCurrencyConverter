@@ -4,7 +4,8 @@
  * Kept free of extension APIs and DOM globals (constants, `document`), so it
  * can be tested against any DOM implementation.
  */
-import { parseAmount, type Matcher } from './matcher'
+import { CURRENCY_BY_CODE } from './currencies'
+import { escapeRegExp, parseAmount, type Matcher } from './matcher'
 import type { Rates } from './rates'
 
 export type Converter = {
@@ -16,10 +17,28 @@ export type Converter = {
   prefixValueAll: RegExp
   suffixValueAll: RegExp
   /**
-   * Matches text shaped like one of our annotations: " (…)" containing the
-   * home currency symbol as `formatter` writes it, e.g. " (€6.25)".
+   * Matches text shaped like one of our annotations, see `annotationSource`.
    */
   annotationLike: RegExp
+  /** Same, only at the very start of the text. */
+  startsWithAnnotation: RegExp
+}
+
+/**
+ * Source of a pattern matching our annotations, even reformatted by a page
+ * translator: parentheses holding just an amount and the home currency, such
+ * as " (HUF 1,896.00)", "(HUF 1.896)" or " (1 896 Ft)". Spaces, separators and
+ * the way the currency is written may all differ from what we inserted.
+ */
+function annotationSource(home: string, symbol: string): string {
+  const { symbols = [], aliases = [] } = CURRENCY_BY_CODE.get(home) ?? {}
+  const names = [symbol, home, ...symbols, ...aliases]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join('|')
+  // digits, separators, signs, spaces and invisible direction marks
+  const amount = "[\\p{Nd}\\p{Cf}\\s.,'’٫٬+−-]*"
+  return `\\s*[(（](?=[^()（）]*\\p{Nd})${amount}(?:${names})${amount}[)）]`
 }
 
 export function createConverter(options: {
@@ -36,6 +55,7 @@ export function createConverter(options: {
   const symbol =
     formatter.formatToParts(1).find((part) => part.type === 'currency')
       ?.value ?? home
+  const annotation = annotationSource(home, symbol)
   return {
     home,
     matcher,
@@ -43,10 +63,8 @@ export function createConverter(options: {
     formatter,
     prefixValueAll: new RegExp(matcher.prefixValue.source, 'gu'),
     suffixValueAll: new RegExp(matcher.suffixValue.source, 'gu'),
-    annotationLike: new RegExp(
-      ` \\([^()]*${symbol.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}[^()]*\\)`,
-      'u',
-    ),
+    annotationLike: new RegExp(annotation, 'iu'),
+    startsWithAnnotation: new RegExp(`^${annotation}`, 'iu'),
   }
 }
 
@@ -136,15 +154,40 @@ function textPositionAt(
   return null
 }
 
-/** Whether one of our annotations already follows position `offset`. */
-function isAnnotatedAt(nodes: Node[], offset: number): boolean {
+/**
+ * The element we marked as annotated that holds `node`, if any. Google
+ * Translate replaces a text node with `<font><font>translation</font></font>`,
+ * so `<font>` elements between the two are looked through.
+ */
+function markedElementOf(node: Text): Element | null {
+  let element = node.parentElement
+  while (element && !element.hasAttribute(MARK_ATTRIBUTE)) {
+    if (element.tagName !== 'FONT') return null
+    element = element.parentElement
+  }
+  return element
+}
+
+/** The text following offset `at` of `node`, up to the end of `root`. */
+function textAfter(root: Element, node: Text, at: number): string {
+  const texts = textNodesOf(root)
+  const following = texts.slice(texts.indexOf(node) + 1)
+  return node.data.slice(at) + following.map((text) => text.data).join('')
+}
+
+/**
+ * Whether one of our annotations already follows position `offset`: one we
+ * have a record of or, in an element we marked, one that was copied or
+ * translated along with its price.
+ */
+function isAnnotatedAt(c: Converter, nodes: Node[], offset: number): boolean {
   const position = textPositionAt(nodes, offset)
   if (!position) return false
   const { node, offset: at } = position
-  return (
-    validRecord(node)?.annotations.some((a) => node.data.startsWith(a, at)) ??
-    false
-  )
+  const record = validRecord(node)
+  if (record) return record.annotations.some((a) => node.data.startsWith(a, at))
+  const marked = markedElementOf(node)
+  return !!marked && c.startsWithAnnotation.test(textAfter(marked, node, at))
 }
 
 /**
@@ -167,15 +210,15 @@ function insertAt(nodes: Node[], offset: number, annotation: string) {
 
 /**
  * Whether to leave a text node alone: it sits in an element we annotated,
- * we have no record of it (so it's likely a copy of a node we wrote), and it
- * still holds something shaped like our annotation. If the site rewrote it
+ * we have no record of it (so it's likely a copy or a translation of a node we
+ * wrote), and it still holds something shaped like our annotation. If the site rewrote it
  * without our annotation, it is processed again.
  */
 function isUnrecordedAnnotatedCopy(c: Converter, node: Text): boolean {
   return (
-    !!node.parentElement?.hasAttribute(MARK_ATTRIBUTE) &&
     !validRecord(node) &&
-    c.annotationLike.test(node.data)
+    c.annotationLike.test(node.data) &&
+    !!markedElementOf(node)
   )
 }
 
@@ -233,7 +276,7 @@ function annotateMatches(
   // last to first: inserting text doesn't move the prices before it
   for (const match of matches.reverse()) {
     const end = match.index + match[0].trimEnd().length
-    if (isAnnotatedAt(nodes, end)) continue
+    if (isAnnotatedAt(c, nodes, end)) continue
     const converted = convert(c, match[groups.token]!, match[groups.value]!)
     if (converted) insertAt(nodes, end, ` (${converted})`)
   }
@@ -256,8 +299,8 @@ function annotateMatches(
  * erased, get converted. Three guards keep a price from being annotated
  * twice, from the most to the least precise:
  * - `written` remembers each annotated text node and what we put there;
- * - `data-lcc-converted` on the element catches copies of our text nodes
- *   (see `isUnrecordedAnnotatedCopy`);
+ * - `data-lcc-converted` on the element catches copies and translations of
+ *   our text nodes (see `isUnrecordedAnnotatedCopy` and `isAnnotatedAt`);
  * - `insertAt` cancels if the exact annotation already follows the price.
  */
 export function findAndConvert(c: Converter, root: Node) {

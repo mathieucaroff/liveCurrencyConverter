@@ -150,6 +150,87 @@ describe('findAndConvert', () => {
     expect(body.textContent).toBe('¥1,000 (€6.25)')
   })
 
+  describe('on a page translated by Google Translate', () => {
+    /** Home HUF, as in issue #1: 1 PLN = 82.4348 HUF. */
+    function hufConverter(locale = 'en-US') {
+      return createConverter({
+        home: 'HUF',
+        matcher: createMatcher(CURRENCIES_BY_WEALTH)!,
+        rates: { PLN: 1 / 82.4348, USD: 1 / 300 },
+        locale,
+      })
+    }
+
+    /** Replace the content of `element` the way Google Translate does. */
+    function translate(element: Element, ...texts: string[]) {
+      element.innerHTML = texts
+        .map((text) => `<font><font>${text}</font></font>`)
+        .join('')
+    }
+
+    test.each([
+      ['number formatting', ['PLN 23.00 (HUF 1.896)']],
+      ['non-breaking spaces', ['PLN 23.00\u00a0(HUF\u00a01,896.00)']],
+      ['no space', ['PLN 23.00(HUF1,896.00)']],
+      ['currency symbol', ['PLN 23.00 (1 896 Ft)']],
+      ['full-width parentheses', ['PLN 23.00（HUF 1,896.00）']],
+      ['annotation in its own element', ['PLN 23.00', ' (HUF 1.896)']],
+      ['two prices', ['PLN 23.00 (HUF 1.896) or PLN 23.00 (HUF 1.896)']],
+    ])('does not annotate again: %s', (_, texts) => {
+      const body = page('<p>23,00 zł</p>')
+      const c = hufConverter()
+      findAndConvert(c, body)
+      expect(body.textContent).toMatch(/^23,00 zł \(HUF\s1,896\.00\)$/)
+      translate(body.querySelector('p')!, ...texts)
+      findAndConvert(c, body)
+      findAndConvert(c, body)
+      expect(body.textContent).toBe(texts.join(''))
+    })
+
+    test('handles prices split across elements', () => {
+      const body = page('<p><b>23,00</b> <i>zł</i></p>')
+      const c = hufConverter('hu-HU')
+      findAndConvert(c, body)
+      translate(body.querySelector('b')!, '23.00')
+      translate(body.querySelector('i')!, 'PLN (HUF 1.896)')
+      findAndConvert(c, body)
+      expect(body.textContent).toBe('23.00 PLN (HUF 1.896)')
+    })
+
+    test('does not read a translated annotation as a new price', () => {
+      // "$" belongs to CAD here, but the annotations are formatted in USD
+      const c = createConverter({
+        home: 'USD',
+        matcher: createMatcher(['CAD', 'USD', 'JPY'])!,
+        rates: { JPY: 160, CAD: 1.4 },
+        locale: 'en-US',
+      })
+      const body = page('<p>¥1,000</p>')
+      findAndConvert(c, body)
+      translate(body.querySelector('p')!, '¥1.000', '(6,25 $)')
+      findAndConvert(c, body)
+      expect(body.textContent).toBe('¥1.000(6,25 $)')
+    })
+
+    test('converts again when the translation dropped the annotation', () => {
+      const body = page('<p>23,00 zł</p>')
+      const c = hufConverter()
+      findAndConvert(c, body)
+      translate(body.querySelector('p')!, 'PLN 23.00')
+      findAndConvert(c, body)
+      findAndConvert(c, body)
+      expect(body.textContent).toMatch(/^PLN 23\.00 \(HUF\s1,896\.00\)$/)
+    })
+  })
+
+  test('converts a price followed by an unrelated parenthesis', () => {
+    const body = page('<p>¥1,000 (€2 shipping)</p>')
+    const c = eurConverter()
+    findAndConvert(c, body)
+    findAndConvert(c, body)
+    expect(body.textContent).toBe('¥1,000 (€6.25) (€2 shipping)')
+  })
+
   test('annotates identical prices in the same node', () => {
     const body = page('<p>¥1,000 or ¥1,000</p>')
     findAndConvert(eurConverter(), body)
